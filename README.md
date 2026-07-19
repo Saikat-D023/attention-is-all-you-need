@@ -1,6 +1,6 @@
 # Attention Visualizer
 
-![Attention Visualizer UI](screenshot.png)
+![Attention Visualizer UI](frontend/public/screenshot.png)
 
 A high-performance, interactive dashboard built to demystify the core mathematical operations of Large Language Models. This project visualizes the Scaled Dot-Product Attention mechanism in real-time, bridging the gap between abstract tensor operations and intuitive visual understanding.
 
