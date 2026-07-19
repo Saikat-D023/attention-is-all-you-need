@@ -2,12 +2,12 @@ mod engine;
 mod state;
 
 use axum::{
+    Router,
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
         State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
     },
     routing::get,
-    Router,
 };
 use engine::run_calculation;
 use futures::{sink::SinkExt, stream::StreamExt};
@@ -15,12 +15,12 @@ use ndarray::Array2;
 use state::{AppState, D_MODEL};
 use std::{
     collections::HashMap,
-    sync::{atomic::AtomicU64, Arc},
+    sync::{Arc, atomic::AtomicU64},
 };
 use tokio::sync::mpsc;
 
-/// Entry point of the application. 
-/// 
+/// Entry point of the application.
+///
 /// Tradeoff: We use `axum` (built by the Tokio team) over `actix-web` or `warp`.
 /// `axum` integrates flawlessly with Tokio's ecosystem and leverages the `tower` middleware stack.
 /// It is currently the industry standard for production async Rust web servers.
@@ -29,8 +29,26 @@ async fn main() {
     // 1. Initial Setup: Our Vocabulary Text Mapping
     let mut vocab = HashMap::new();
     let words = vec![
-        "the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "hello", "world", "deep",
-        "learning", "neural", "network", "attention", "is", "all", "you", "need", "<unk>",
+        "the",
+        "quick",
+        "brown",
+        "fox",
+        "jumps",
+        "over",
+        "lazy",
+        "dog",
+        "hello",
+        "world",
+        "deep",
+        "learning",
+        "neural",
+        "network",
+        "attention",
+        "is",
+        "all",
+        "you",
+        "need",
+        "<unk>",
     ];
 
     for (i, &word) in words.iter().enumerate() {
@@ -57,7 +75,7 @@ async fn main() {
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3001").await.unwrap();
-    println!("Phase 2 Backend listening on ws://0.0.0.0:3001/ws");
+    println!("Backend listening on ws://0.0.0.0:3001/ws");
     axum::serve(listener, app).await.unwrap();
 }
 
@@ -75,14 +93,14 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
     // A WebSocket is bidirectional. If we didn't split it, we couldn't send data and receive data at the same time.
     // Splitting gives us a `sender` (to write bytes to the browser) and a `receiver` (to read incoming chat messages).
     let (mut sender, mut receiver) = socket.split();
-    
+
     // We create a channel (`tx`, `rx`) to safely pipe bytes from the Math Engine into the WebSocket sender.
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(100);
 
     // Writer Task: Listens to the `rx` pipe and streams binary messages back to the client.
     // Tradeoff: `tokio::spawn` creates a lightweight "green thread". This runs infinitely in the background
     // independently of the reader loop below, ensuring our writes never block our reads.
-    let mut writer_task = tokio::spawn(async move {
+    let writer_task = tokio::spawn(async move {
         while let Some(bytes) = rx.recv().await {
             if sender.send(Message::Binary(bytes.into())).await.is_err() {
                 break; // Stop if the client closes the browser tab
@@ -93,13 +111,13 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
     // Reader loop: Listens for text typed by the user in the browser.
     while let Some(Ok(msg)) = receiver.next().await {
         if let Message::Text(sentence) = msg {
-            // New sentence received! Bump the atomic ID. 
+            // New sentence received! Bump the atomic ID.
             // Any old math loops checking `active_seq_id` will instantly see the mismatch and kill themselves.
             let seq_id = state
                 .active_seq_id
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 + 1;
-            
+
             // We must clone the Arcs to pass them into the new background thread
             let tx_clone = tx.clone();
             let state_clone = state.clone();
