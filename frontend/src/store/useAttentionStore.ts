@@ -11,6 +11,10 @@ interface AttentionState {
   // We map the msg_type (0-5) to the respective matrix frame.
   // 0: Q, 1: K, 2: V, 3: Raw Scores, 4: Masked Scores, 5: Softmax Attention
   frames: Record<number, MatrixFrame>;
+  guessedWord: string | null;
+  hoveredQueryIndex: number | null;
+  hoveredKeyIndex: number | null;
+  setHoverIndices: (queryIdx: number | null, keyIdx: number | null) => void;
   connect: () => void;
   sendWord: (word: string) => void;
   ws: WebSocket | null;
@@ -19,15 +23,18 @@ interface AttentionState {
 export const useAttentionStore = create<AttentionState>((set, get) => ({
   sequenceId: 0,
   frames: {},
+  guessedWord: null,
+  hoveredQueryIndex: null,
+  hoveredKeyIndex: null,
   ws: null,
+
+  setHoverIndices: (queryIdx, keyIdx) => set({ hoveredQueryIndex: queryIdx, hoveredKeyIndex: keyIdx }),
   
   sendWord: (sentence: string) => {
     const { ws } = get();
     if (ws && ws.readyState === WebSocket.OPEN) {
-      // Send the text string to the backend to trigger the math engine
+      set({ frames: {}, guessedWord: null });
       ws.send(sentence);
-      // Optimistically wipe the frames for the new incoming stream
-      set({ frames: {} }); 
     }
   },
 
@@ -39,32 +46,40 @@ export const useAttentionStore = create<AttentionState>((set, get) => ({
     ws.binaryType = 'arraybuffer';
 
     ws.onmessage = (event) => {
+      if (typeof event.data === 'string') {
+        // This is a text message (e.g., the guessed word)
+        if (event.data.startsWith('GUESS:')) {
+          set({ guessedWord: event.data.substring(6) });
+        }
+        return;
+      }
+
       // 1. Get the ArrayBuffer from the WebSocket
       const buffer = event.data as ArrayBuffer;
       
       // 2. Wrap it in a DataView to parse our 17-byte Rust header
       const view = new DataView(buffer);
       
-      // Byte 0: msg_type (u8)
-      const msgType = view.getUint8(0);
+      // Byte 0-3: msg_type (u32)
+      const msgType = view.getUint32(0, true);
       
-      // Byte 1-8: sequence_id (u64) - explicitly reading as Little-Endian (true)
-      const seqId = Number(view.getBigUint64(1, true));
+      // Byte 4-11: sequence_id (u64) - explicitly reading as Little-Endian (true)
+      const seqId = Number(view.getBigUint64(4, true));
       
-      // Byte 9-12: rows (u32)
-      const rows = view.getUint32(9, true);
+      // Byte 12-15: rows (u32)
+      const rows = view.getUint32(12, true);
       
-      // Byte 13-16: cols (u32)
-      const cols = view.getUint32(13, true);
+      // Byte 16-19: cols (u32)
+      const cols = view.getUint32(16, true);
 
       // Fast path rejection: if this frame belongs to a cancelled typing sequence, drop it.
       if (seqId < get().sequenceId) return;
 
       // 3. ZERO-COPY MAGIC!
-      // We start reading exactly at byte offset 17.
+      // We start reading exactly at byte offset 20.
       // We pass the SAME underlying buffer memory directly into a Float32Array. 
       // V8 does not copy or allocate new memory here; it just slaps a float-shaped lens over the raw bytes!
-      const dataOffset = 17;
+      const dataOffset = 20;
       const floatArray = new Float32Array(buffer, dataOffset, rows * cols);
 
       set((state) => ({

@@ -94,15 +94,13 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
     // Splitting gives us a `sender` (to write bytes to the browser) and a `receiver` (to read incoming chat messages).
     let (mut sender, mut receiver) = socket.split();
 
-    // We create a channel (`tx`, `rx`) to safely pipe bytes from the Math Engine into the WebSocket sender.
-    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(100);
+    // We create a channel (`tx`, `rx`) to safely pipe Message from the Math Engine into the WebSocket sender.
+    let (tx, mut rx) = mpsc::channel::<Message>(100);
 
-    // Writer Task: Listens to the `rx` pipe and streams binary messages back to the client.
-    // Tradeoff: `tokio::spawn` creates a lightweight "green thread". This runs infinitely in the background
-    // independently of the reader loop below, ensuring our writes never block our reads.
+    // Writer Task: Listens to the `rx` pipe and streams messages back to the client.
     let writer_task = tokio::spawn(async move {
-        while let Some(bytes) = rx.recv().await {
-            if sender.send(Message::Binary(bytes.into())).await.is_err() {
+        while let Some(msg) = rx.recv().await {
+            if sender.send(msg).await.is_err() {
                 break; // Stop if the client closes the browser tab
             }
         }
